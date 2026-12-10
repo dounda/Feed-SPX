@@ -10,6 +10,11 @@
   "heure_brief_matin": "08:00",
   "minutes_avant_annonce": 15,
 
+  "heure_prevision_ny": "09:05",
+  "heure_bilan_ny": "16:20",
+  "heures_sentiment": 16,
+  "strikes_2dacs_pct": {"put": 1.5, "call": 1.2},
+
   "alertes_es_pct": [0.5, 1.0, 1.5, 2.0, 3.0],
   "alertes_vix_niveaux": [20, 25, 30, 40],
   "alerte_vix_hausse_pct": 10,

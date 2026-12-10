@@ -58,6 +58,15 @@ MOTS = [
 MOTS = [(c, p, re.compile(e, re.I)) for c, p, e in MOTS]
 RESULTATS = re.compile(r"earnings|results|guidance|revenue|outlook|forecast|quarter", re.I)
 
+# Sens probable d'une news (utilisé pour le biais quand Claude n'est pas activé)
+HAUSSE = re.compile(r"rall(y|ies)|surges?|soars?|jumps?|gains?|climbs?|record high|beats?|tops estimates|cool(s|ing|er)|eases|slows|rate cuts?|cuts rates|ceasefire|trade deal|stimulus|upgrade|rebound", re.I)
+BAISSE = re.compile(r"tumbles?|plunges?|slides?|\bfalls?\b|drops?|sinks?|sell-?off|\brout\b|miss(es)?\b|hotter|accelerat|rate hikes?|raises rates|tariffs?|sanctions?|missiles?|attack|strikes? on|\bwar\b|invasion|recession|downgrade|\bdefault\b|layoffs|shutdown|warns?|fears?", re.I)
+
+
+def sens_mots(texte):
+    d = len(HAUSSE.findall(texte)) - len(BAISSE.findall(texte))
+    return (d > 0) - (d < 0)
+
 
 def score_news(texte, bonus=0):
     total, cats = bonus, {}
@@ -123,6 +132,12 @@ def passe(maintenant, heure):
     """Vrai si l'heure 'HH:MM' (Israël) est passée aujourd'hui."""
     h, m = hm(heure)
     return (maintenant.hour, maintenant.minute) >= (h, m)
+
+
+def passe_ny(maintenant, heure):
+    """Vrai si l'heure 'HH:MM' de New York est passée (suit tout seul les changements d'heure)."""
+    ny = maintenant.astimezone(TZ_NY)
+    return (ny.hour, ny.minute) >= hm(heure)
 
 
 def en_shabbat(maintenant):
@@ -215,8 +230,8 @@ def collecter_news(etat, maintenant):
                 source, titre = m.group(1), titre[: m.start()]
             score, cat = score_news(titre + " " + resume, s.get("bonus", 0))
             if score >= CFG["score_minimum"]:
-                nouvelles.append({"titre": titre, "lien": lien, "source": source,
-                                  "score": score, "cat": cat, "date": date.isoformat() if date else None})
+                nouvelles.append({"titre": titre, "lien": lien, "source": source, "score": score, "cat": cat,
+                                  "s": sens_mots(titre), "date": date.isoformat() if date else None})
     etat["vus"] = (etat.get("vus", []) + [v for v in vus if v not in set(etat.get("vus", []))])[-3000:]
     if premier_passage:
         print(f"Premier passage : {len(nouvelles)} news mémorisées sans envoi.")
@@ -255,6 +270,7 @@ def traduire(nouvelles):
             continue
         n["fr"] = r.get("fr")
         n["sens"] = {"hausse": "📈", "baisse": "📉"}.get(r.get("sens"), "")
+        n["s"] = {"hausse": 1, "baisse": -1}.get(r.get("sens"), 0)
         if r.get("impact") in ajust:   # moyenne entre mots-clés et avis de Claude
             n["score"] = round((n["score"] + ajust[r["impact"]]) / 2)
     nouvelles[:] = sorted([n for n in nouvelles if n["score"] >= CFG["score_minimum"]], key=lambda n: -n["score"])
@@ -337,12 +353,175 @@ def resultats_du_jour(jour):
 
 
 # ---------------------------------------------------------------- 4. marchés
-def cotation(symbole):
+def meta_yahoo(symbole):
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbole)}?range=1d&interval=15m"
-    meta = json.loads(get(url))["chart"]["result"][0]["meta"]
+    return json.loads(get(url))["chart"]["result"][0]["meta"]
+
+
+def cotation(symbole):
+    meta = meta_yahoo(symbole)
     prix = meta.get("regularMarketPrice")
     veille = meta.get("chartPreviousClose") or meta.get("previousClose")
     return prix, veille
+
+
+# ---------------------------------------------------------------- 5. prévisions : ampleur, biais, fiabilité
+def seances_restantes(maintenant):
+    """Séances US restantes cette semaine, aujourd'hui compris (vendredi = 1)."""
+    return max(1, 5 - maintenant.weekday()) if maintenant.weekday() < 5 else 5
+
+
+def mouvement_attendu(maintenant):
+    """Mouvement attendu du SPX à ~68 % (1 écart-type), tiré du VIX1D (jour) et du VIX (reste de la semaine)."""
+    spx, _ = cotation("^GSPC")
+    vix, _ = cotation("^VIX")
+    try:
+        vix1d, _ = cotation("^VIX1D")
+    except Exception:
+        vix1d = vix
+    n = seances_restantes(maintenant)
+    jour = spx * vix1d / 100 / 252 ** 0.5
+    semaine = spx * vix / 100 * (n / 252) ** 0.5
+    return {"spx": spx, "vix": vix, "vix1d": vix1d, "jour": jour, "semaine": semaine, "n": n}
+
+
+def memoriser_sentiment(etat, nouvelles, maintenant):
+    rec = etat.setdefault("recentes", [])
+    rec += [{"t": maintenant.isoformat(), "s": n.get("s", 0), "w": n["score"]} for n in nouvelles if n.get("s")]
+    limite = maintenant - timedelta(hours=CFG["heures_sentiment"])
+    etat["recentes"] = [r for r in rec if datetime.fromisoformat(r["t"]) >= limite][-400:]
+
+
+def biais(etat):
+    """Combine le mouvement des futures ES, le ton des news récentes et le VIX. Renvoie (sens, confiance, score, raisons)."""
+    raisons, total, poids = [], 0.0, 0.0
+    try:
+        es, es_veille = cotation("ES=F")
+        v = (es / es_veille - 1) * 100
+        total += 0.55 * max(-1, min(1, v / 1.0))
+        poids += 0.55
+        raisons.append(f"futures ES {v:+.2f} %")
+    except Exception as e:
+        print("Biais : ES indisponible", e)
+    rec = etat.get("recentes", [])
+    if rec:
+        hausse = sum(r["w"] for r in rec if r["s"] > 0)
+        baisse = sum(r["w"] for r in rec if r["s"] < 0)
+        if hausse + baisse:
+            total += 0.30 * (hausse - baisse) / (hausse + baisse)
+            poids += 0.30
+            raisons.append(f"news {sum(r['s'] > 0 for r in rec)}↑ / {sum(r['s'] < 0 for r in rec)}↓")
+    try:
+        vix, vix_veille = cotation("^VIX")
+        v = (vix / vix_veille - 1) * 100
+        total += 0.15 * max(-1, min(1, -v / 8))
+        poids += 0.15
+        raisons.append(f"VIX {v:+.1f} %")
+    except Exception as e:
+        print("Biais : VIX indisponible", e)
+    if not poids:
+        return None
+    score = total / poids
+    sens = "hausse" if score > 0.2 else ("baisse" if score < -0.2 else "neutre")
+    confiance = "forte" if abs(score) > 0.8 else ("modérée" if abs(score) > 0.5 else "faible")
+    return sens, confiance, round(score, 2), ", ".join(raisons)
+
+
+def texte_prevision(etat, maintenant):
+    lignes = []
+    try:
+        em = mouvement_attendu(maintenant)
+        s = em["spx"]
+        lignes.append(f"📏 <b>Mouvement attendu aujourd'hui</b> : ±{em['jour']:.0f} pts (±{em['jour'] / s * 100:.2f} %)"
+                      f"\n     fourchette {s - em['jour']:,.0f} – {s + em['jour']:,.0f}  <i>(VIX1D {em['vix1d']:.1f})</i>")
+        lignes.append(f"📏 <b>Reste de la semaine</b> ({em['n']} séance{'s' if em['n'] > 1 else ''}) : "
+                      f"±{em['semaine']:.0f} pts (±{em['semaine'] / s * 100:.2f} %)"
+                      f"\n     fourchette {s - em['semaine']:,.0f} – {s + em['semaine']:,.0f}  <i>(VIX {em['vix']:.1f})</i>")
+        sem_pct = em["semaine"] / s * 100
+        put, call = CFG["strikes_2dacs_pct"]["put"], CFG["strikes_2dacs_pct"]["call"]
+        lignes.append(f"🎯 <b>Tes strikes 2DACS</b> : put −{put} % = {put / sem_pct:.1f} σ, call +{call} % = {call / sem_pct:.1f} σ"
+                      + ("  ⚠️ <b>dans le mouvement attendu</b>" if min(put, call) < sem_pct else ""))
+        etat["_em"] = em
+    except Exception as e:
+        print("Mouvement attendu indisponible :", e)
+    b = biais(etat)
+    if b:
+        sens, conf, score, raisons = b
+        icone = {"hausse": "📈", "baisse": "📉", "neutre": "➖"}[sens]
+        lignes.append(f"{icone} <b>Biais indicatif : {sens}</b> (confiance {conf}, score {score:+.2f})\n     <i>{esc(raisons)}</i>")
+        etat["_biais"] = {"sens": sens, "score": score}
+    if not lignes:
+        return ""
+    return "\n".join(lignes) + "\n<i>Le biais est une estimation, pas une prévision fiable : vérifie son bilan avant de t'en servir.</i>"
+
+
+def enregistrer_prevision(etat, maintenant):
+    """La prévision « officielle » est celle d'avant l'ouverture ; elle est notée le soir."""
+    if etat.get("_biais") and etat.get("_em"):
+        etat.setdefault("previsions", {})[maintenant.astimezone(TZ_NY).date().isoformat()] = {
+            "sens": etat["_biais"]["sens"], "score": etat["_biais"]["score"],
+            "ref": etat["_em"]["spx"], "em": round(etat["_em"]["jour"], 1)}
+
+
+def clotures_spx():
+    """Clôtures du SPX des derniers jours : {date New York: clôture}."""
+    url = "https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC?range=1mo&interval=1d"
+    r = json.loads(get(url))["chart"]["result"][0]
+    out = {}
+    for t, c in zip(r["timestamp"], r["indicators"]["quote"][0]["close"]):
+        if c is not None:
+            out[datetime.fromtimestamp(t, TZ_NY).date().isoformat()] = c
+    return out
+
+
+def evaluer_previsions(etat, maintenant):
+    """Note les prévisions dont la séance est terminée (y compris celle du vendredi, notée après Shabbat)."""
+    ny = maintenant.astimezone(TZ_NY)
+    a_noter = [j for j, p in etat.get("previsions", {}).items() if "reel" not in p
+               and (j < ny.date().isoformat() or (j == ny.date().isoformat() and passe_ny(maintenant, CFG["heure_bilan_ny"])))]
+    if not a_noter:
+        return
+    try:
+        clotures = clotures_spx()
+    except Exception as e:
+        print("Évaluation impossible :", e)
+        return
+    jours = sorted(clotures)
+    for j in sorted(a_noter):
+        p = etat["previsions"][j]
+        if j not in clotures or jours.index(j) == 0:
+            if j < ny.date().isoformat():
+                p["reel"] = None   # marché fermé ce jour-là
+            continue
+        cloture, veille = clotures[j], clotures[jours[jours.index(j) - 1]]
+        pts = cloture - veille
+        p["reel"] = round(pts, 1)
+        juste = None if p["sens"] == "neutre" else ((pts > 0) == (p["sens"] == "hausse"))
+        dans_em = abs(pts) <= p["em"]
+        p["juste"], p["dans_em"] = juste, dans_em
+        verdict = "➖ biais neutre, pas noté" if juste is None else ("✅ biais juste" if juste else "❌ biais faux")
+        d = datetime.fromisoformat(j)
+        telegram(f"🧾 <b>Bilan — {JOURS[d.weekday()]} {d:%d/%m}</b>\n\n"
+                 f"SPX clôture {cloture:,.2f} ({pts:+.1f} pts, {pts / veille * 100:+.2f} %)\n"
+                 f"Biais annoncé : {p['sens']} → {verdict}\n"
+                 f"Mouvement attendu ±{p['em']:.0f} pts → {'✅ resté dedans' if dans_em else '⚠️ dépassé'}\n\n"
+                 + statistiques(etat))
+
+
+def statistiques(etat):
+    notes = [p for p in etat.get("previsions", {}).values() if p.get("reel") is not None]
+    if not notes:
+        return ""
+    avec_sens = [p for p in notes if p.get("juste") is not None]
+    justes = sum(p["juste"] for p in avec_sens)
+    dedans = sum(p["dans_em"] for p in notes)
+    txt = f"📊 <b>Fiabilité depuis le début</b> ({len(notes)} séances)\n"
+    if avec_sens:
+        txt += f"Biais juste : <b>{justes}/{len(avec_sens)}</b> ({justes / len(avec_sens) * 100:.0f} %) — le hasard ferait ~50 %\n"
+    txt += f"SPX resté dans le mouvement attendu : <b>{dedans}/{len(notes)}</b> ({dedans / len(notes) * 100:.0f} %) — théorie ~68 %"
+    if len(notes) < 20:
+        txt += "\n<i>Encore trop peu de séances pour conclure (il en faut au moins 20–30).</i>"
+    return txt
 
 
 def point_marches(titre):
@@ -425,6 +604,7 @@ def main():
                      + "\n\n".join(map(format_news, attente[:25])), son=True)
         traduire(nouvelles)
         envoyer_news(nouvelles)
+    memoriser_sentiment(etat, nouvelles, maintenant)
 
     evts = calendrier(etat, maintenant)
     jour_ouvre = maintenant.weekday() < 5
@@ -447,6 +627,9 @@ def main():
                 txt += "\n\n<b>Plus tard cette semaine</b>\n" + "\n".join(
                     f"🔴 {JOURS[datetime.fromisoformat(e['date']).astimezone(TZ).weekday()]} "
                     f"{datetime.fromisoformat(e['date']).astimezone(TZ):%H:%M} {esc(e['title'])}" for e in a_venir)
+            prev = texte_prevision(etat, maintenant)
+            if prev:
+                txt += "\n\n<b>Prévision (provisoire)</b>\n" + prev
             telegram(txt, son=True)
 
         alertes_calendrier(evts, etat, maintenant)
@@ -460,6 +643,21 @@ def main():
                 point_marches(f"Point marchés — {maintenant:%H:%M}")
             alertes_marches(etat, aujourdhui)
 
+        # Prévision officielle juste avant l'ouverture (09:05 à New York), notée le soir après la clôture
+        jour_ny_ouvre = maintenant.astimezone(TZ_NY).weekday() < 5
+        if jour_ny_ouvre and passe_ny(maintenant, CFG["heure_prevision_ny"]) and not passe_ny(maintenant, "09:30") \
+                and not faits.get("prevision"):
+            faits["prevision"] = 1
+            prev = texte_prevision(etat, maintenant)
+            if prev:
+                enregistrer_prevision(etat, maintenant)
+                telegram("🎯 <b>Avant l'ouverture de Wall Street</b>\n\n" + prev)
+        evaluer_previsions(etat, maintenant)
+        prev = etat.get("previsions", {})
+        etat["previsions"] = dict(sorted(prev.items())[-400:])
+
+    etat.pop("_em", None)
+    etat.pop("_biais", None)
     with open(chemin, "w", encoding="utf-8") as f:
         json.dump(etat, f, ensure_ascii=False, indent=0)
 
