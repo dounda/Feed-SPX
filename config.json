@@ -1,0 +1,58 @@
+{
+  "_aide": "Réglages du feed SPX. Modifiable directement sur GitHub (icône crayon).",
+
+  "score_minimum": 2,
+  "seuil_fort": 7,
+  "seuil_moyen": 4,
+  "age_max_heures": 6,
+
+  "heures_point_marches": ["08:00", "16:00", "23:15"],
+  "heure_brief_matin": "08:00",
+  "minutes_avant_annonce": 15,
+
+  "alertes_es_pct": [0.5, 1.0, 1.5, 2.0, 3.0],
+  "alertes_vix_niveaux": [20, 25, 30, 40],
+  "alerte_vix_hausse_pct": 10,
+
+  "pause_shabbat": true,
+  "shabbat_debut": "vendredi 15:30",
+  "shabbat_fin": "samedi 18:30",
+
+  "traduction_claude": true,
+  "modele_claude": "claude-haiku-5-5",
+
+  "megacaps": ["NVDA", "AAPL", "MSFT", "AMZN", "GOOGL", "GOOG", "META", "AVGO", "TSLA", "BRK.B", "JPM", "LLY", "V", "MA", "UNH", "XOM", "COST", "WMT", "NFLX", "ORCL", "AMD", "PLTR", "JNJ", "HD", "PG", "BAC"],
+
+  "marches": [
+    {"symbole": "ES=F", "nom": "Futures S&P 500 (ES)"},
+    {"symbole": "NQ=F", "nom": "Futures Nasdaq (NQ)"},
+    {"symbole": "^VIX", "nom": "VIX"},
+    {"symbole": "^TNX", "nom": "Taux US 10 ans"},
+    {"symbole": "DX-Y.NYB", "nom": "Dollar (DXY)"},
+    {"symbole": "CL=F", "nom": "Pétrole WTI"},
+    {"symbole": "GC=F", "nom": "Or"},
+    {"symbole": "^N225", "nom": "Nikkei"},
+    {"symbole": "^GDAXI", "nom": "DAX"},
+    {"symbole": "BTC-USD", "nom": "Bitcoin"}
+  ],
+
+  "sources": [
+    {"nom": "Fed", "url": "https://www.federalreserve.gov/feeds/press_all.xml", "bonus": 3},
+    {"nom": "BLS", "url": "https://www.bls.gov/feed/bls_latest.rss", "bonus": 2},
+    {"nom": "CNBC", "url": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114"},
+    {"nom": "CNBC Économie", "url": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258"},
+    {"nom": "CNBC Monde", "url": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100727362"},
+    {"nom": "MarketWatch", "url": "https://feeds.content.dowjones.io/public/rss/mw_topstories"},
+    {"nom": "MarketWatch Pulse", "url": "https://feeds.content.dowjones.io/public/rss/mw_marketpulse"},
+    {"nom": "MarketWatch Flash", "url": "https://feeds.content.dowjones.io/public/rss/mw_bulletins"},
+    {"nom": "WSJ Marchés", "url": "https://feeds.content.dowjones.io/public/rss/RSSMarketsMain"},
+    {"nom": "WSJ Monde", "url": "https://feeds.content.dowjones.io/public/rss/RSSWorldNews"},
+    {"nom": "Yahoo Finance", "url": "https://finance.yahoo.com/news/rssindex"},
+    {"nom": "Google News", "recherche": "Federal Reserve OR FOMC OR Warsh OR Powell when:1d"},
+    {"nom": "Google News", "recherche": "stock futures OR \"S&P 500\" OR \"Wall Street\" when:1d"},
+    {"nom": "Google News", "recherche": "tariffs OR sanctions OR \"trade deal\" OR \"White House\" when:1d"},
+    {"nom": "Google News", "recherche": "Iran OR Russia OR Ukraine OR Taiwan OR \"Middle East\" oil when:1d"},
+    {"nom": "Google News", "recherche": "earnings Nvidia OR Apple OR Microsoft OR Amazon OR Alphabet OR Meta OR Tesla OR Broadcom when:1d"},
+    {"nom": "Google News", "recherche": "\"Treasury yields\" OR \"bond market\" OR \"Bank of Japan\" when:1d"}
+  ]
+}
