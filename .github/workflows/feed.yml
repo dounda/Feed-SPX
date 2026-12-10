@@ -1,0 +1,54 @@
+name: Feed SPX
+
+on:
+  schedule:
+    # toutes les 10 minutes, jour et nuit (GitHub peut retarder ; cron-job.org peut aussi lancer "workflow_dispatch")
+    - cron: "3-59/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "Envoyer seulement un message de test sur Telegram"
+        type: boolean
+        default: false
+
+# Le jeton GitHub du workflow ne peut que lire le dépôt (il n'a besoin de rien d'autre)
+permissions:
+  contents: read
+
+concurrency:
+  group: feed-spx
+  cancel-in-progress: false
+
+jobs:
+  veille:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # La mémoire du feed (news déjà envoyées, alertes déjà faites) est gardée dans le cache GitHub,
+      # pas dans le dépôt : pas de commit toutes les 10 minutes.
+      - name: Récupérer l'état
+        uses: actions/cache/restore@v4
+        with:
+          path: etat.json
+          key: etat-${{ github.run_id }}
+          restore-keys: etat-
+
+      - name: Veille
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python veille.py ${{ inputs.test && '--test' || '' }}
+
+      - name: Sauvegarder l'état
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: etat.json
+          key: etat-${{ github.run_id }}
