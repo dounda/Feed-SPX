@@ -6,7 +6,7 @@
   "seuil_moyen": 4,
   "age_max_heures": 6,
 
-  "heures_point_marches": ["08:00", "16:00", "23:15"],
+  "heures_point_marches": ["08:00", "16:00", "19:00", "22:30", "23:15"],
   "heure_brief_matin": "08:00",
   "minutes_avant_annonce": 15,
 
