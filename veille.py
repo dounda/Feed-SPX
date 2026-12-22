@@ -294,7 +294,7 @@ def envoyer_news(nouvelles):
     autres = [n for n in nouvelles if n["score"] < CFG["seuil_fort"]]
     if fortes:
         telegram("🔴🔴 <b>IMPACT FORT POSSIBLE SUR LE SPX</b> 🔴🔴\n\n" + "\n\n".join(map(format_news, fortes)), son=True)
-    if autres:
+    if autres and CFG.get("fil_secondaire"):   # 🟠/🟡 désactivés par défaut
         telegram("📰 <b>Fil SPX</b>\n\n" + "\n\n".join(map(format_news, autres)))
 
 
@@ -479,13 +479,14 @@ def evaluer_previsions(etat, maintenant):
     ny = maintenant.astimezone(TZ_NY)
     a_noter = [j for j, p in etat.get("previsions", {}).items() if "reel" not in p
                and (j < ny.date().isoformat() or (j == ny.date().isoformat() and passe_ny(maintenant, CFG["heure_bilan_ny"])))]
+    textes = []
     if not a_noter:
-        return
+        return textes
     try:
         clotures = clotures_spx()
     except Exception as e:
         print("Évaluation impossible :", e)
-        return
+        return textes
     jours = sorted(clotures)
     for j in sorted(a_noter):
         p = etat["previsions"][j]
@@ -501,11 +502,11 @@ def evaluer_previsions(etat, maintenant):
         p["juste"], p["dans_em"] = juste, dans_em
         verdict = "➖ biais neutre, pas noté" if juste is None else ("✅ biais juste" if juste else "❌ biais faux")
         d = datetime.fromisoformat(j)
-        telegram(f"🧾 <b>Bilan — {JOURS[d.weekday()]} {d:%d/%m}</b>\n\n"
-                 f"SPX clôture {cloture:,.2f} ({pts:+.1f} pts, {pts / veille * 100:+.2f} %)\n"
-                 f"Biais annoncé : {p['sens']} → {verdict}\n"
-                 f"Mouvement attendu ±{p['em']:.0f} pts → {'✅ resté dedans' if dans_em else '⚠️ dépassé'}\n\n"
-                 + statistiques(etat))
+        textes.append(f"🧾 <b>Bilan du {JOURS[d.weekday()]} {d:%d/%m}</b>\n"
+                      f"SPX clôture {cloture:,.2f} ({pts:+.1f} pts, {pts / veille * 100:+.2f} %)\n"
+                      f"Biais annoncé : {p['sens']} → {verdict}\n"
+                      f"Mouvement attendu ±{p['em']:.0f} pts → {'✅ resté dedans' if dans_em else '⚠️ dépassé'}")
+    return textes
 
 
 def statistiques(etat):
@@ -524,7 +525,7 @@ def statistiques(etat):
     return txt
 
 
-def point_marches(titre):
+def texte_marches():
     lignes = []
     for m in CFG["marches"]:
         try:
@@ -534,8 +535,13 @@ def point_marches(titre):
             lignes.append(f"{fleche} {esc(m['nom'])} : <b>{prix:,.2f}</b> ({var:+.2f} %)")
         except Exception as e:
             print("Cotation indisponible", m["symbole"], e)
-    if lignes:
-        telegram(f"📊 <b>{titre}</b>\n\n" + "\n".join(lignes))
+    return "\n".join(lignes)
+
+
+def point_marches(titre):
+    txt = texte_marches()
+    if txt:
+        telegram(f"📊 <b>{titre}</b>\n\n" + txt)
 
 
 def alertes_marches(etat, aujourdhui):
@@ -593,7 +599,7 @@ def main():
     shabbat = en_shabbat(maintenant)
     nouvelles = collecter_news(etat, maintenant)
     if shabbat:
-        etat.setdefault("attente_shabbat", []).extend(n for n in nouvelles if n["score"] >= CFG["seuil_moyen"])
+        etat.setdefault("attente_shabbat", []).extend(n for n in nouvelles if n["score"] >= CFG["seuil_fort"])
         etat["attente_shabbat"] = etat["attente_shabbat"][-60:]
         print(f"Shabbat : {len(nouvelles)} news, envoi suspendu.")
     else:
@@ -627,6 +633,9 @@ def main():
                 txt += "\n\n<b>Plus tard cette semaine</b>\n" + "\n".join(
                     f"🔴 {JOURS[datetime.fromisoformat(e['date']).astimezone(TZ).weekday()]} "
                     f"{datetime.fromisoformat(e['date']).astimezone(TZ):%H:%M} {esc(e['title'])}" for e in a_venir)
+            marches = texte_marches()
+            if marches:
+                txt += "\n\n<b>Marchés</b>\n" + marches
             prev = texte_prevision(etat, maintenant)
             if prev:
                 txt += "\n\n<b>Prévision (provisoire)</b>\n" + prev
@@ -634,7 +643,7 @@ def main():
 
         alertes_calendrier(evts, etat, maintenant)
 
-        # Points marchés à heures fixes, du lundi au vendredi (les futures ES rouvrent lundi 01:00 en Israël)
+        # Points marchés supplémentaires (facultatifs, "heures_point_marches" dans config.json) (les futures ES rouvrent lundi 01:00 en Israël)
         if jour_ouvre:
             a_faire = [h for h in sorted(CFG["heures_point_marches"]) if passe(maintenant, h) and not faits.get("point" + h)]
             for h in a_faire:
@@ -651,8 +660,20 @@ def main():
             prev = texte_prevision(etat, maintenant)
             if prev:
                 enregistrer_prevision(etat, maintenant)
-                telegram("🎯 <b>Avant l'ouverture de Wall Street</b>\n\n" + prev)
-        evaluer_previsions(etat, maintenant)
+            marches = texte_marches()
+            txt = "🎯 <b>Avant l'ouverture de Wall Street</b>\n\n" + (marches + "\n\n" if marches else "") + prev
+            if marches or prev:
+                telegram(txt)
+        # Message de clôture (16:20 à New York) : marchés + bilan de la prévision du jour
+        bilans = evaluer_previsions(etat, maintenant)
+        if jour_ny_ouvre and passe_ny(maintenant, CFG["heure_bilan_ny"]) and not faits.get("cloture"):
+            faits["cloture"] = 1
+            marches = texte_marches()
+            txt = f"🔔 <b>Clôture de Wall Street — {maintenant:%d/%m}</b>\n\n" + (marches + "\n\n" if marches else "")
+            txt += "\n\n".join(bilans + ([statistiques(etat)] if bilans else []))
+            telegram(txt.strip())
+        elif bilans:   # ex. bilan du vendredi, envoyé à la sortie de Shabbat
+            telegram("\n\n".join(bilans + [statistiques(etat)]))
         prev = etat.get("previsions", {})
         etat["previsions"] = dict(sorted(prev.items())[-400:])
 
@@ -663,4 +684,17 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    # « --boucle 340 » : refait un passage toutes les 10 minutes pendant 340 minutes, sans dépendre d'un déclencheur externe
+    if len(sys.argv) > 2 and sys.argv[1] == "--boucle":
+        import time
+        fin = time.time() + float(sys.argv[2]) * 60
+        while True:
+            try:
+                main()
+            except Exception as e:
+                print("Erreur pendant le passage :", e)
+            if time.time() + 600 > fin:
+                break
+            time.sleep(600 - time.time() % 600)
+    else:
+        main()

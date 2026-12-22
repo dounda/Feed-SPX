@@ -6,7 +6,8 @@
   "seuil_moyen": 4,
   "age_max_heures": 6,
 
-  "heures_point_marches": ["08:00", "16:00", "19:00", "22:30", "23:15"],
+  "fil_secondaire": false,
+  "heures_point_marches": ["19:00"],
   "heure_brief_matin": "08:00",
   "minutes_avant_annonce": 15,
 
@@ -19,6 +20,14 @@
   "alertes_vix_niveaux": [20, 25, 30, 40],
   "alerte_vix_hausse_pct": 10,
 
+  "mouvement_rapide": {
+    "points": 20,
+    "minutes": 5,
+    "intervalle_s": 20,
+    "pause_min": 10,
+    "duree_min": 340
+  },
+
   "pause_shabbat": true,
   "shabbat_debut": "vendredi 15:30",
   "shabbat_fin": "samedi 18:30",
@@ -29,6 +38,7 @@
   "megacaps": ["NVDA", "AAPL", "MSFT", "AMZN", "GOOGL", "GOOG", "META", "AVGO", "TSLA", "BRK.B", "JPM", "LLY", "V", "MA", "UNH", "XOM", "COST", "WMT", "NFLX", "ORCL", "AMD", "PLTR", "JNJ", "HD", "PG", "BAC"],
 
   "marches": [
+    {"symbole": "^GSPC", "nom": "S&P 500 (SPX)"},
     {"symbole": "ES=F", "nom": "Futures S&P 500 (ES)"},
     {"symbole": "NQ=F", "nom": "Futures Nasdaq (NQ)"},
     {"symbole": "^VIX", "nom": "VIX"},
