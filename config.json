@@ -32,6 +32,7 @@
   "shabbat_debut": "vendredi 15:30",
   "shabbat_fin": "samedi 18:30",
 
+  "traduction_francais": true,
   "traduction_claude": true,
   "modele_claude": "claude-haiku-5-5",
 

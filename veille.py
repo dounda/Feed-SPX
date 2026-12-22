@@ -276,12 +276,37 @@ def traduire(nouvelles):
     nouvelles[:] = sorted([n for n in nouvelles if n["score"] >= CFG["score_minimum"]], key=lambda n: -n["score"])
 
 
+def traduction_google(texte):
+    """Traduction gratuite en français (service public de Google Traduction, sans clé). Renvoie None si échec."""
+    try:
+        q = urllib.parse.urlencode({"client": "gtx", "sl": "auto", "tl": "fr", "dt": "t", "q": texte})
+        rep = json.loads(get("https://translate.googleapis.com/translate_a/single?" + q, timeout=10))
+        return "".join(m[0] for m in rep[0] if m and m[0]).strip() or None
+    except Exception as e:
+        print("Traduction Google impossible :", e)
+        return None
+
+
+def lien_francais(url):
+    """Ouvre l'article traduit en français par Google Traduction."""
+    return "https://translate.google.com/translate?" + urllib.parse.urlencode({"sl": "auto", "tl": "fr", "u": url})
+
+
 def format_news(n):
     heure = ""
     if n.get("date"):
         heure = datetime.fromisoformat(n["date"]).astimezone(TZ).strftime("%H:%M") + " · "
+    if not n.get("fr") and CFG.get("traduction_francais", True):
+        n["fr"] = traduction_google(n["titre"])
     titre = n.get("fr") or n["titre"]
-    lien = f'<a href="{esc(n["lien"])}">{esc(titre)}</a>' if n.get("lien") else esc(titre)
+    if n.get("lien"):
+        if CFG.get("traduction_francais", True):
+            lien = (f'<a href="{esc(lien_francais(n["lien"]))}">{esc(titre)}</a>'
+                    f' <a href="{esc(n["lien"])}">(original)</a>')
+        else:
+            lien = f'<a href="{esc(n["lien"])}">{esc(titre)}</a>'
+    else:
+        lien = esc(titre)
     if n["score"] >= CFG["seuil_fort"]:
         lien = f"<b>{lien}</b>"
     return f'{niveau(n["score"])}{n.get("sens", "")} <i>{esc(n["cat"])}</i> — {lien}\n     <code>{heure}{esc(n["source"])}</code>'
